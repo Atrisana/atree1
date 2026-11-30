@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { isSupabaseConfigured, testSupabaseConnection } from '../supabase.ts';
 import {
   checkRateLimit,
   clearFailedAttempts,
@@ -60,17 +61,44 @@ export function createApiV1Router(db: DatabaseSync): express.Router {
 
   // --- Public Health & Access Routes ---
 
-  router.get('/health', (_req, res) => {
+  router.get('/health', async (_req, res) => {
     try {
       db.prepare('SELECT 1').get();
-      res.json({
-        status: 'ok',
-        service: 'AF Intelligence API',
-        database: 'connected',
-        timestamp: new Date().toISOString(),
-      });
     } catch {
-      res.status(503).json({ status: 'degraded', database: 'error' });
+      res.status(503).json({ status: 'degraded', database: 'error', supabase: 'unknown' });
+      return;
+    }
+    // Also check Supabase if configured
+    let supabaseStatus: Record<string, unknown> = { configured: false };
+    if (isSupabaseConfigured()) {
+      const result = await testSupabaseConnection();
+      supabaseStatus = result.ok
+        ? { configured: true, connected: true, latencyMs: result.latencyMs }
+        : { configured: true, connected: false, error: result.error };
+    }
+    res.json({
+      status: 'ok',
+      service: 'AF Intelligence API',
+      database: 'connected',
+      supabase: supabaseStatus,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // Supabase connection test endpoint (admin only)
+  router.get('/admin/supabase/status', requireAuthMiddleware(db), async (_req, res) => {
+    if (!isSupabaseConfigured()) {
+      res.json({
+        configured: false,
+        message: 'Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your .env file.',
+      });
+      return;
+    }
+    const result = await testSupabaseConnection();
+    if (result.ok) {
+      res.json({ configured: true, connected: true, latencyMs: result.latencyMs });
+    } else {
+      res.status(502).json({ configured: true, connected: false, error: result.error });
     }
   });
 
