@@ -1,0 +1,6 @@
+{
+  "name": "AF Intelligence",
+  "description": "Private financial research & market intelligence platform combining live Indian market data, deterministic technicals, options analytics, and dual-key AI research.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
