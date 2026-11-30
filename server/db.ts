@@ -1,8 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'af-intelligence-data')
+  : path.resolve(process.cwd(), 'data');
 const REPORTS_DIR = path.join(DATA_DIR, 'private_reports');
 const DB_PATH = path.join(DATA_DIR, 'af_intelligence.db');
 
