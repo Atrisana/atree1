@@ -7,7 +7,10 @@ import { getDb } from './server/db.ts';
 import { createApiV1Router } from './server/routes/apiV1.ts';
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
+const isSeaExe =
+  process.execPath.toLowerCase().endsWith('.exe') &&
+  !process.execPath.toLowerCase().endsWith('node.exe');
+const IS_PROD = isSeaExe || process.env.NODE_ENV === 'production';
 
 export function createApp() {
   const app = express();
@@ -49,7 +52,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const cwdDist = path.resolve(process.cwd(), 'dist');
+    const exeDist = path.resolve(path.dirname(process.execPath), 'dist');
+    const distDir = fs.existsSync(cwdDist) ? cwdDist : exeDist;
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get('*', (_req, res) => {
@@ -63,10 +68,13 @@ async function startServer() {
   });
 }
 
-// Only auto-start when executed directly as entry point
+// Only auto-start when executed directly as entry point (supports tsx, node, and SEA exe)
 const isEntry =
-  import.meta.url === `file://${process.argv[1]}` ||
-  process.argv[1]?.endsWith('server.ts');
+  isSeaExe ||
+  process.env.AF_STANDALONE === '1' ||
+  (typeof import.meta !== 'undefined' && import.meta.url === `file://${process.argv[1]}`) ||
+  process.argv[1]?.endsWith('server.ts') ||
+  process.argv[1]?.endsWith('server.cjs');
 
 if (isEntry) {
   startServer().catch((err) => {
