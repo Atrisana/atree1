@@ -32,7 +32,12 @@ import {
 } from '../analytics/indicators.ts';
 import { analyzeOptionChain, calculateMaxPain } from '../analytics/options.ts';
 import { analyzePortfolioRisk } from '../analytics/risk.ts';
-import { parseUpstoxCandlesPayload, parseUpstoxOptionChainPayload, parseUpstoxQuotePayload } from '../integrations/upstox.ts';
+import {
+  calculateIndexBreadth,
+  NIFTY_50_CONSTITUENT_KEYS,
+  NIFTY_BANK_CONSTITUENT_KEYS,
+} from '../analytics/breadth.ts';
+import { parseUpstoxCandlesPayload, parseUpstoxOptionChainPayload, parseUpstoxQuotePayload, type UpstoxQuoteResult } from '../integrations/upstox.ts';
 import {
   clampMaxTokens,
   classifyTaskForAutoSelection,
@@ -421,4 +426,93 @@ test('Reports: PDF and Excel generation + private path confinement', async () =>
   // Clean up test generated files
   fs.unlinkSync(pdf.filePath);
   fs.unlinkSync(xlsx.filePath);
+});
+
+test('Market Breadth: Advance-Decline calculation for Nifty 50 & Nifty Bank and missing ticker handling', () => {
+  const makeQuote = (key: string, overrides: Partial<UpstoxQuoteResult>): UpstoxQuoteResult => ({
+    instrumentKey: key,
+    lastPrice: 1000,
+    prevClose: 990,
+    openPrice: 995,
+    highPrice: 1010,
+    lowPrice: 985,
+    changeAbs: 10,
+    changePct: 1.01,
+    volume: 100000,
+    oi: null,
+    dataStatus: 'LIVE',
+    source: 'upstox_v2_quotes',
+    exchangeTimestamp: '2026-11-30T15:30:00+05:30',
+    fetchedAt: '2026-11-30T10:00:00Z',
+    ...overrides,
+  });
+
+  // Case 1: Mixed advances, declines, unchanged + missing/invalid tickers in Nifty Bank
+  const bankQuotes = new Map<string, UpstoxQuoteResult>();
+  const bankSymbols = new Map<string, string>();
+  NIFTY_BANK_CONSTITUENT_KEYS.forEach((k, idx) => {
+    bankSymbols.set(k, `BANK_${idx}`);
+    if (idx < 6) {
+      bankQuotes.set(k, makeQuote(k, { changePct: 1.5, changeAbs: 15 })); // 6 advances
+    } else if (idx < 9) {
+      bankQuotes.set(k, makeQuote(k, { changePct: -0.8, changeAbs: -8 })); // 3 declines
+    } else if (idx === 9) {
+      // Missing changePct, falls back to lastPrice - prevClose = 0 (unchanged)
+      bankQuotes.set(k, makeQuote(k, { changePct: null, changeAbs: null, lastPrice: 500, prevClose: 500 }));
+    } else if (idx === 10) {
+      // Explicit UNAVAILABLE quote
+      bankQuotes.set(k, makeQuote(k, { lastPrice: null, changePct: null, changeAbs: null, dataStatus: 'UNAVAILABLE' }));
+    }
+    // idx === 11 intentionally omitted completely from quoteMap
+  });
+
+  const bankBreadth = calculateIndexBreadth({
+    indexName: 'Nifty Bank',
+    indexKey: 'NSE_INDEX|Nifty Bank',
+    constituentKeys: NIFTY_BANK_CONSTITUENT_KEYS,
+    quoteMap: bankQuotes,
+    symbolMap: bankSymbols,
+  });
+
+  assert.equal(bankBreadth.totalConstituents, 12);
+  assert.equal(bankBreadth.advances, 6);
+  assert.equal(bankBreadth.declines, 3);
+  assert.equal(bankBreadth.unchanged, 1);
+  assert.equal(bankBreadth.evaluatedCount, 10);
+  assert.equal(bankBreadth.missingCount, 2);
+  assert.equal(bankBreadth.adRatio, 2);
+  assert.equal(bankBreadth.adRatioDisplay, '2.00');
+  assert.equal(bankBreadth.netAdvances, 3);
+  assert.equal(bankBreadth.dataState, 'PARTIAL');
+  assert.equal(bankBreadth.breadthSignal, 'Bullish Breadth');
+
+  // Case 2: Zero declines (avoid Infinity/NaN)
+  const allAdvQuotes = new Map<string, UpstoxQuoteResult>();
+  NIFTY_50_CONSTITUENT_KEYS.slice(0, 5).forEach((k) => {
+    allAdvQuotes.set(k, makeQuote(k, { changePct: 0.9 }));
+  });
+  const niftyZeroDec = calculateIndexBreadth({
+    indexName: 'Nifty 50',
+    indexKey: 'NSE_INDEX|Nifty 50',
+    constituentKeys: NIFTY_50_CONSTITUENT_KEYS,
+    quoteMap: allAdvQuotes,
+  });
+  assert.equal(niftyZeroDec.advances, 5);
+  assert.equal(niftyZeroDec.declines, 0);
+  assert.equal(niftyZeroDec.adRatio, null);
+  assert.equal(niftyZeroDec.adRatioDisplay, '5:0 (All Advancing)');
+  assert.equal(niftyZeroDec.breadthSignal, 'Strongly Bullish');
+
+  // Case 3: Empty quote map (graceful UNAVAILABLE state)
+  const emptyBreadth = calculateIndexBreadth({
+    indexName: 'Nifty 50',
+    indexKey: 'NSE_INDEX|Nifty 50',
+    constituentKeys: NIFTY_50_CONSTITUENT_KEYS,
+    quoteMap: new Map(),
+  });
+  assert.equal(emptyBreadth.evaluatedCount, 0);
+  assert.equal(emptyBreadth.missingCount, NIFTY_50_CONSTITUENT_KEYS.length);
+  assert.equal(emptyBreadth.adRatio, null);
+  assert.equal(emptyBreadth.adRatioDisplay, 'Unavailable');
+  assert.equal(emptyBreadth.dataState, 'UNAVAILABLE');
 });

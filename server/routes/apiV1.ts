@@ -46,6 +46,11 @@ import {
   validateOpenRouterKey,
 } from '../integrations/openrouter.ts';
 import { computeAllIndicators, type CandleInput } from '../analytics/indicators.ts';
+import {
+  calculateIndexBreadth,
+  NIFTY_50_CONSTITUENT_KEYS,
+  NIFTY_BANK_CONSTITUENT_KEYS,
+} from '../analytics/breadth.ts';
 import { analyzeOptionChain } from '../analytics/options.ts';
 import { analyzePortfolioRisk } from '../analytics/risk.ts';
 import { generateExcelReport, generatePdfReport, resolveSafeReportPath } from '../reports/generator.ts';
@@ -195,13 +200,9 @@ export function createApiV1Router(db: DatabaseSync): express.Router {
       'BSE_INDEX|SENSEX',
       'NSE_INDEX|India VIX',
     ];
-    const equityKeys = (
-      db.prepare(`SELECT instrument_key FROM instruments WHERE is_index = 0 LIMIT 20`).all() as Array<{
-        instrument_key: string;
-      }>
-    ).map((r) => r.instrument_key);
+    const equityKeys = Array.from(new Set([...NIFTY_50_CONSTITUENT_KEYS, ...NIFTY_BANK_CONSTITUENT_KEYS]));
 
-    const allKeys = [...benchmarkKeys, ...equityKeys];
+    const allKeys = Array.from(new Set([...benchmarkKeys, ...equityKeys]));
     const upstoxConfigured = Boolean(getUpstoxToken(db));
 
     let quotes = getCachedQuotes(db, allKeys);
@@ -218,16 +219,35 @@ export function createApiV1Router(db: DatabaseSync): express.Router {
 
     const instRows = db.prepare(`SELECT * FROM instruments`).all() as Array<any>;
     const instMap = new Map(instRows.map((i) => [i.instrument_key, i]));
+    const quoteMap = new Map(quotes.map((q) => [q.instrumentKey, q]));
+    const symbolMap = new Map(instRows.map((i) => [String(i.instrument_key), String(i.trading_symbol)]));
+
+    const marketBreadth = {
+      nifty50: calculateIndexBreadth({
+        indexName: 'Nifty 50',
+        indexKey: 'NSE_INDEX|Nifty 50',
+        constituentKeys: NIFTY_50_CONSTITUENT_KEYS,
+        quoteMap,
+        symbolMap,
+      }),
+      niftyBank: calculateIndexBreadth({
+        indexName: 'Nifty Bank',
+        indexKey: 'NSE_INDEX|Nifty Bank',
+        constituentKeys: NIFTY_BANK_CONSTITUENT_KEYS,
+        quoteMap,
+        symbolMap,
+      }),
+    };
 
     const enrichedBenchmarks = benchmarkKeys.map((k) => {
-      const q = quotes.find((item) => item.instrumentKey === k);
+      const q = quoteMap.get(k);
       const meta = instMap.get(k);
       return { ...meta, ...q };
     });
 
     const equitiesWithPrice = equityKeys
       .map((k) => {
-        const q = quotes.find((item) => item.instrumentKey === k);
+        const q = quoteMap.get(k);
         const meta = instMap.get(k);
         return { ...meta, ...q };
       })
@@ -273,9 +293,10 @@ export function createApiV1Router(db: DatabaseSync): express.Router {
       upstoxConfigured,
       fetchError: fetchError || null,
       benchmarks: enrichedBenchmarks,
+      marketBreadth,
       equities: equityKeys.map((k) => ({
         ...instMap.get(k),
-        ...quotes.find((item) => item.instrumentKey === k),
+        ...quoteMap.get(k),
       })),
       topGainers,
       topLosers,
@@ -298,7 +319,7 @@ export function createApiV1Router(db: DatabaseSync): express.Router {
       parsed.data.instrumentKeys && parsed.data.instrumentKeys.length > 0
         ? parsed.data.instrumentKeys
         : (
-            db.prepare(`SELECT instrument_key FROM instruments LIMIT 25`).all() as Array<{
+            db.prepare(`SELECT instrument_key FROM instruments LIMIT 50`).all() as Array<{
               instrument_key: string;
             }>
           ).map((r) => r.instrument_key);

@@ -1,7 +1,13 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { RefreshCw, ArrowUpRight, ArrowDownRight, ExternalLink, FileText } from 'lucide-react';
 import { apiRequest, formatCompactVolume, formatCurrencyInr, formatNumber, formatTimestamp } from '../lib/api';
-import type { IntegrationStatusRow, MarketQuoteItem, NavSectionId, ReportRecord } from '../types/af';
+import type {
+  IndexBreadthSummary,
+  IntegrationStatusRow,
+  MarketQuoteItem,
+  NavSectionId,
+  ReportRecord,
+} from '../types/af';
 import { DataStatusLabel, EmptyState, ErrorAlert, SectionHeader, SkeletonBlock } from '../components/ui/TerminalPrimitives';
 
 interface OverviewResponse {
@@ -9,6 +15,10 @@ interface OverviewResponse {
   upstoxConfigured: boolean;
   fetchError: string | null;
   benchmarks: MarketQuoteItem[];
+  marketBreadth?: {
+    nifty50: IndexBreadthSummary;
+    niftyBank: IndexBreadthSummary;
+  };
   equities: MarketQuoteItem[];
   topGainers: MarketQuoteItem[];
   topLosers: MarketQuoteItem[];
@@ -18,6 +28,249 @@ interface OverviewResponse {
   integrations: IntegrationStatusRow[];
   lastCheckedAt: string;
 }
+
+const NIFTY_BANK_SYMBOLS = new Set([
+  'HDFCBANK',
+  'ICICIBANK',
+  'SBIN',
+  'AXISBANK',
+  'KOTAKBANK',
+  'INDUSINDBK',
+  'BANKBARODA',
+  'PNB',
+  'FEDERALBNK',
+  'IDFCFIRSTB',
+  'AUBANK',
+  'CANBK',
+]);
+
+function buildClientBreadthFallback(
+  indexName: string,
+  indexKey: string,
+  constituents: MarketQuoteItem[]
+): IndexBreadthSummary {
+  let advances = 0;
+  let declines = 0;
+  let unchanged = 0;
+  const missingTickers: string[] = [];
+
+  for (const item of constituents) {
+    const validPrice = typeof item.lastPrice === 'number' && Number.isFinite(item.lastPrice) && item.lastPrice > 0;
+    const delta =
+      typeof item.changePct === 'number' && Number.isFinite(item.changePct)
+        ? item.changePct
+        : typeof item.changeAbs === 'number' && Number.isFinite(item.changeAbs)
+          ? item.changeAbs
+          : validPrice && typeof item.prevClose === 'number' && Number.isFinite(item.prevClose) && item.prevClose > 0
+            ? (item.lastPrice as number) - item.prevClose
+            : null;
+
+    if (!validPrice || item.dataStatus === 'UNAVAILABLE' || delta === null) {
+      missingTickers.push(item.trading_symbol || item.instrumentKey);
+      continue;
+    }
+    if (delta > 0) advances += 1;
+    else if (delta < 0) declines += 1;
+    else unchanged += 1;
+  }
+
+  const totalConstituents = constituents.length;
+  const evaluatedCount = advances + declines + unchanged;
+  const missingCount = missingTickers.length;
+  const coveragePct = totalConstituents > 0 ? Number(((evaluatedCount / totalConstituents) * 100).toFixed(1)) : 0;
+
+  let adRatio: number | null = null;
+  let adRatioDisplay = 'Unavailable';
+  let breadthSignal = 'Data Unavailable';
+
+  if (evaluatedCount > 0) {
+    if (declines === 0 && advances > 0) {
+      adRatioDisplay = `${advances}:0 (All Advancing)`;
+      breadthSignal = 'Strongly Bullish';
+    } else if (declines === 0 && advances === 0) {
+      adRatio = 0;
+      adRatioDisplay = '0.00';
+      breadthSignal = 'Neutral';
+    } else {
+      adRatio = Number((advances / declines).toFixed(2));
+      adRatioDisplay = adRatio.toFixed(2);
+      if (adRatio >= 1.5) breadthSignal = 'Bullish Breadth';
+      else if (adRatio > 1.0) breadthSignal = 'Mildly Positive';
+      else if (adRatio === 1.0) breadthSignal = 'Neutral';
+      else if (adRatio >= 0.67) breadthSignal = 'Mildly Negative';
+      else breadthSignal = 'Bearish Breadth';
+    }
+  }
+
+  return {
+    indexName,
+    indexKey,
+    totalConstituents,
+    evaluatedCount,
+    missingCount,
+    missingTickers,
+    coveragePct,
+    advances,
+    declines,
+    unchanged,
+    netAdvances: advances - declines,
+    advancePct: evaluatedCount > 0 ? Number(((advances / evaluatedCount) * 100).toFixed(1)) : 0,
+    declinePct: evaluatedCount > 0 ? Number(((declines / evaluatedCount) * 100).toFixed(1)) : 0,
+    unchangedPct: evaluatedCount > 0 ? Number(((unchanged / evaluatedCount) * 100).toFixed(1)) : 0,
+    adRatio,
+    adRatioDisplay,
+    breadthSignal,
+    dataState: evaluatedCount === 0 ? 'UNAVAILABLE' : missingCount === 0 ? 'COMPLETE' : 'PARTIAL',
+  };
+}
+
+function getBreadthSignalColor(signal: string): string {
+  if (signal.includes('Bullish') || signal.includes('Positive')) return 'text-emerald-400';
+  if (signal.includes('Bearish') || signal.includes('Negative')) return 'text-red-400';
+  if (signal === 'Neutral') return 'text-slate-300';
+  return 'text-slate-500';
+}
+
+const IndexBreadthColumn: React.FC<{
+  breadth: IndexBreadthSummary;
+  onInspectIndex: (symbol: string) => void;
+}> = ({ breadth, onInspectIndex }) => {
+  return (
+    <div className="p-5 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <button
+            type="button"
+            onClick={() => onInspectIndex(breadth.indexKey)}
+            className="font-display text-sm font-semibold text-slate-100 hover:text-blue-400 transition-colors text-left"
+          >
+            {breadth.indexName}
+          </button>
+          <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+            {breadth.evaluatedCount} / {breadth.totalConstituents} constituents · {breadth.coveragePct.toFixed(1)}% coverage
+          </div>
+        </div>
+        <div className="text-right">
+          <div className={`text-xs font-medium ${getBreadthSignalColor(breadth.breadthSignal)}`}>
+            {breadth.breadthSignal}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            {breadth.dataState === 'COMPLETE'
+              ? 'Full Constituent Feed'
+              : breadth.dataState === 'PARTIAL'
+                ? 'Partial Constituent Feed'
+                : 'Quotes Unavailable'}
+          </div>
+        </div>
+      </div>
+
+      {/* Primary A/D Ratio & Net Breadth */}
+      <div className="flex flex-wrap items-baseline justify-between gap-4 pt-1">
+        <div>
+          <div className="text-[11px] text-slate-400">Advance-Decline Ratio</div>
+          <div className="font-mono text-2xl font-semibold text-slate-50 mt-0.5 tabular-nums">
+            {breadth.adRatioDisplay}
+          </div>
+        </div>
+        <div className="text-right font-mono tabular-nums">
+          <div className="text-[11px] font-sans text-slate-400">Net Advances</div>
+          <div
+            className={`text-base font-semibold mt-0.5 ${
+              breadth.evaluatedCount === 0
+                ? 'text-slate-500'
+                : breadth.netAdvances > 0
+                  ? 'text-emerald-400'
+                  : breadth.netAdvances < 0
+                    ? 'text-red-400'
+                    : 'text-slate-300'
+            }`}
+          >
+            {breadth.evaluatedCount === 0
+              ? '—'
+              : `${breadth.netAdvances > 0 ? '+' : ''}${breadth.netAdvances}`}
+          </div>
+        </div>
+      </div>
+
+      {/* Breadth Distribution Bar */}
+      <div className="space-y-1.5">
+        <div className="h-2 w-full rounded-full bg-[#0B1120] overflow-hidden flex">
+          {breadth.evaluatedCount > 0 ? (
+            <>
+              <div
+                style={{ width: `${breadth.advancePct}%` }}
+                className="bg-emerald-500/85 h-full"
+                title={`Advances: ${breadth.advancePct}%`}
+              />
+              <div
+                style={{ width: `${breadth.unchangedPct}%` }}
+                className="bg-slate-600 h-full"
+                title={`Unchanged: ${breadth.unchangedPct}%`}
+              />
+              <div
+                style={{ width: `${breadth.declinePct}%` }}
+                className="bg-red-500/85 h-full"
+                title={`Declines: ${breadth.declinePct}%`}
+              />
+            </>
+          ) : (
+            <div className="w-full h-full bg-slate-800/70" />
+          )}
+        </div>
+      </div>
+
+      {/* Advance / Decline / Unchanged Counts */}
+      <div className="grid grid-cols-3 divide-x divide-slate-800/80 pt-3 border-t border-slate-800/80 font-mono tabular-nums">
+        <div className="pr-3">
+          <div className="text-[11px] font-sans text-slate-400">Advances</div>
+          <div className="text-base font-semibold text-emerald-400 mt-0.5">
+            {breadth.evaluatedCount > 0 ? breadth.advances : '—'}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {breadth.evaluatedCount > 0 ? `${breadth.advancePct.toFixed(1)}%` : '0.0%'}
+          </div>
+        </div>
+        <div className="px-3">
+          <div className="text-[11px] font-sans text-slate-400">Declines</div>
+          <div className="text-base font-semibold text-red-400 mt-0.5">
+            {breadth.evaluatedCount > 0 ? breadth.declines : '—'}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {breadth.evaluatedCount > 0 ? `${breadth.declinePct.toFixed(1)}%` : '0.0%'}
+          </div>
+        </div>
+        <div className="pl-3">
+          <div className="text-[11px] font-sans text-slate-400">Unchanged</div>
+          <div className="text-base font-semibold text-slate-300 mt-0.5">
+            {breadth.evaluatedCount > 0 ? breadth.unchanged : '—'}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {breadth.evaluatedCount > 0 ? `${breadth.unchangedPct.toFixed(1)}%` : '0.0%'}
+          </div>
+        </div>
+      </div>
+
+      {/* Graceful Missing Ticker Disclosure */}
+      {breadth.missingCount > 0 && (
+        <div className="pt-2 border-t border-slate-800/60 text-[11px] text-slate-400 leading-relaxed">
+          {breadth.evaluatedCount === 0 ? (
+            <span>
+              Awaiting live or cached constituent quotes for {breadth.indexName}. Refresh quotes with a valid Upstox token to compute the Advance-Decline ratio.
+            </span>
+          ) : (
+            <span>
+              Excluded {breadth.missingCount} unavailable ticker{breadth.missingCount === 1 ? '' : 's'} from ratio:{' '}
+              <span className="font-mono text-slate-300">
+                {breadth.missingTickers.slice(0, 5).join(', ')}
+                {breadth.missingTickers.length > 5 ? ` +${breadth.missingTickers.length - 5} more` : ''}
+              </span>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface OverviewViewProps {
   mode: 'overview' | 'indian-markets';
@@ -76,10 +329,20 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ mode, onNavigate }) 
 
   const benchmarks = data?.benchmarks || [];
   const equities = data?.equities || [];
-  const pricedEquities = equities.filter((e) => e.lastPrice !== null);
-  const advances = pricedEquities.filter((e) => (e.changePct ?? 0) > 0).length;
-  const declines = pricedEquities.filter((e) => (e.changePct ?? 0) < 0).length;
-  const unchanged = pricedEquities.length - advances - declines;
+  const nifty50Breadth =
+    data?.marketBreadth?.nifty50 ||
+    buildClientBreadthFallback(
+      'Nifty 50',
+      'NSE_INDEX|Nifty 50',
+      equities.filter((e) => !NIFTY_BANK_SYMBOLS.has(e.trading_symbol || '') || ['HDFCBANK', 'ICICIBANK', 'SBIN', 'AXISBANK', 'KOTAKBANK', 'INDUSINDBK'].includes(e.trading_symbol || ''))
+    );
+  const niftyBankBreadth =
+    data?.marketBreadth?.niftyBank ||
+    buildClientBreadthFallback(
+      'Nifty Bank',
+      'NSE_INDEX|Nifty Bank',
+      equities.filter((e) => NIFTY_BANK_SYMBOLS.has(e.trading_symbol || ''))
+    );
 
   return (
     <div className="space-y-8">
@@ -161,30 +424,78 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ mode, onNavigate }) 
         </div>
       </section>
 
-      {/* Market Breadth & Integration Status Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-[#111827] border border-slate-800/90 rounded-xl p-5">
-          <h3 className="font-display text-sm font-semibold text-slate-200">Tracked Breadth (Nifty Core 20)</h3>
-          <p className="text-xs text-slate-500 mt-0.5">Derived strictly from retrieved Upstox quotes</p>
-          {pricedEquities.length === 0 ? (
-            <p className="mt-4 text-xs text-slate-400">Data unavailable — refresh quotes with a valid Upstox token to compute advance/decline breadth.</p>
-          ) : (
-            <div className="mt-4 grid grid-cols-3 gap-3 text-center">
-              <div className="p-3 rounded-lg bg-[#0B1120] border border-slate-800">
-                <div className="text-[11px] text-slate-400">Advances</div>
-                <div className="font-mono text-lg font-semibold text-emerald-400 mt-1 tabular-nums">{advances}</div>
-              </div>
-              <div className="p-3 rounded-lg bg-[#0B1120] border border-slate-800">
-                <div className="text-[11px] text-slate-400">Declines</div>
-                <div className="font-mono text-lg font-semibold text-red-400 mt-1 tabular-nums">{declines}</div>
-              </div>
-              <div className="p-3 rounded-lg bg-[#0B1120] border border-slate-800">
-                <div className="text-[11px] text-slate-400">Unchanged</div>
-                <div className="font-mono text-lg font-semibold text-slate-300 mt-1 tabular-nums">{unchanged}</div>
-              </div>
+      {/* Dedicated Market Breadth Panel (Indian Markets View) */}
+      {mode === 'indian-markets' && (
+        <section className="bg-[#111827] border border-slate-800/90 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                Market Breadth — Advance / Decline Ratio
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Calculated dynamically from verified Nifty 50 and Nifty Bank constituent quotes; missing tickers are isolated cleanly
+              </p>
             </div>
-          )}
-        </div>
+            <div className="text-xs font-mono text-slate-400 tabular-nums">
+              Nifty 50 A/D: <strong className="text-slate-100">{nifty50Breadth.adRatioDisplay}</strong>
+              <span className="mx-2 text-slate-600">·</span>
+              Nifty Bank A/D: <strong className="text-slate-100">{niftyBankBreadth.adRatioDisplay}</strong>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-800/80">
+            <IndexBreadthColumn
+              breadth={nifty50Breadth}
+              onInspectIndex={(key) => onNavigate('stock-intelligence', key)}
+            />
+            <IndexBreadthColumn
+              breadth={niftyBankBreadth}
+              onInspectIndex={(key) => onNavigate('stock-intelligence', key)}
+            />
+          </div>
+        </section>
+      )}
+
+      {/* Market Breadth & Integration Status Row */}
+      <div className={`grid grid-cols-1 ${mode === 'overview' ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-6`}>
+        {mode === 'overview' && (
+          <div className="bg-[#111827] border border-slate-800/90 rounded-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-200">Market Breadth (A/D Ratio)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Nifty 50 &amp; Nifty Bank constituent breadth</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('indian-markets')}
+                className="text-xs text-blue-400 hover:text-blue-300 whitespace-nowrap"
+              >
+                Full Breadth
+              </button>
+            </div>
+
+            <div className="divide-y divide-slate-800/80">
+              {[nifty50Breadth, niftyBankBreadth].map((b) => (
+                <div key={b.indexKey} className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium text-slate-200">{b.indexName}</div>
+                    <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                      {b.evaluatedCount > 0
+                        ? `${b.advances} Adv · ${b.declines} Dec · ${b.unchanged} Unch`
+                        : `${b.missingCount}/${b.totalConstituents} awaiting quotes`}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-sm font-semibold text-slate-100">{b.adRatioDisplay}</div>
+                    <div className={`text-[11px] font-sans ${getBreadthSignalColor(b.breadthSignal)}`}>
+                      {b.breadthSignal}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="bg-[#111827] border border-slate-800/90 rounded-xl p-5">
           <div className="flex items-center justify-between">

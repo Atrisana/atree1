@@ -54,6 +54,27 @@ export interface MarketQuoteItem extends Partial<InstrumentItem> {
   fetchedAt: string;
 }
 
+export interface IndexBreadthSummary {
+  indexName: string;
+  indexKey: string;
+  totalConstituents: number;
+  evaluatedCount: number;
+  missingCount: number;
+  missingTickers: string[];
+  coveragePct: number;
+  advances: number;
+  declines: number;
+  unchanged: number;
+  netAdvances: number;
+  advancePct: number;
+  declinePct: number;
+  unchangedPct: number;
+  adRatio: number | null;
+  adRatioDisplay: string;
+  breadthSignal: string;
+  dataState: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
+}
+
 export interface CandlePoint {
   time: string;
   open: number;

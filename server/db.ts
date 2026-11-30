@@ -303,6 +303,13 @@ function seedReferenceData(db: DatabaseSync): void {
     { key: 'NSE_EQ|INE733E01010', sym: 'NTPC', name: 'NTPC Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE733E01010', sector: 'Utilities', lot: 1, idx: 0 },
     { key: 'NSE_EQ|INE481G01011', sym: 'ULTRACEMCO', name: 'UltraTech Cement Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE481G01011', sector: 'Materials', lot: 1, idx: 0 },
     { key: 'NSE_EQ|INE280A01028', sym: 'TITAN', name: 'Titan Company Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE280A01028', sector: 'Consumer Discretionary', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE095A01012', sym: 'INDUSINDBK', name: 'IndusInd Bank Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE095A01012', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE028A01039', sym: 'BANKBARODA', name: 'Bank of Baroda', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE028A01039', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE160A01022', sym: 'PNB', name: 'Punjab National Bank', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE160A01022', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE171A01029', sym: 'FEDERALBNK', name: 'The Federal Bank Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE171A01029', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE092T01019', sym: 'IDFCFIRSTB', name: 'IDFC First Bank Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE092T01019', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE949L01017', sym: 'AUBANK', name: 'AU Small Finance Bank Limited', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE949L01017', sector: 'Banking & Finance', lot: 1, idx: 0 },
+    { key: 'NSE_EQ|INE476A01022', sym: 'CANBK', name: 'Canara Bank', ex: 'NSE', seg: 'NSE_EQ', type: 'EQ', isin: 'INE476A01022', sector: 'Banking & Finance', lot: 1, idx: 0 },
   ];
 
   const stmt = db.prepare(`
