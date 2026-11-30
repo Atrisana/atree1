@@ -1,3 +1,9 @@
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export class ApiError extends Error {
   status: number;
   data: any;
@@ -16,7 +22,7 @@ export async function apiRequest<T = any>(path: string, options: RequestInit = {
     headers.set('Content-Type', 'application/json');
   }
 
-  const resp = await fetch(`/api/v1${path}`, {
+  const resp = await fetch(apiUrl(path), {
     ...options,
     headers,
     credentials: 'include',

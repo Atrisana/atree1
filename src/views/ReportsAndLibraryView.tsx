@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Download, FileSpreadsheet, FileText, Search, Trash2 } from 'lucide-react';
-import { apiRequest, formatTimestamp } from '../lib/api';
+import { apiRequest, apiUrl, formatTimestamp } from '../lib/api';
 import type { InstrumentItem, ReportRecord } from '../types/af';
 import { EmptyState, ErrorAlert, SectionHeader, SkeletonBlock } from '../components/ui/TerminalPrimitives';
 
@@ -216,7 +216,7 @@ export const ReportsAndLibraryView: React.FC<ReportsAndLibraryViewProps> = ({ mo
                   <td className="py-2.5 px-4 text-right">
                     <div className="inline-flex items-center gap-3">
                       <a
-                        href={`/api/v1/reports/${rep.id}/download`}
+                        href={apiUrl(`/reports/${rep.id}/download`)}
                         className="inline-flex items-center gap-1 text-blue-400 hover:text-blue-300"
                       >
                         <Download className="w-3.5 h-3.5" />

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { RefreshCw, ArrowUpRight, ArrowDownRight, ExternalLink, FileText } from 'lucide-react';
-import { apiRequest, formatCompactVolume, formatCurrencyInr, formatNumber, formatTimestamp } from '../lib/api';
+import { apiRequest, apiUrl, formatCompactVolume, formatCurrencyInr, formatNumber, formatTimestamp } from '../lib/api';
 import type {
   IndexBreadthSummary,
   IntegrationStatusRow,
@@ -552,7 +552,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ mode, onNavigate }) 
                     </div>
                   </div>
                   <a
-                    href={`/api/v1/reports/${rep.id}/download`}
+                    href={apiUrl(`/reports/${rep.id}/download`)}
                     className="text-blue-400 hover:text-blue-300 p-1 shrink-0"
                     title="Download report"
                   >

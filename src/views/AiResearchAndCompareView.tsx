@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, FileSpreadsheet, FileText, Play } from 'lucide-react';
-import { apiRequest, formatCurrencyInr, formatNumber, formatTimestamp } from '../lib/api';
+import { apiRequest, apiUrl, formatCurrencyInr, formatNumber, formatTimestamp } from '../lib/api';
 import type { InstrumentItem } from '../types/af';
 import { EmptyState, ErrorAlert, SectionHeader } from '../components/ui/TerminalPrimitives';
 
@@ -90,7 +90,7 @@ export const AiResearchAndCompareView: React.FC<AiResearchAndCompareViewProps> =
           sources: rep.sources_and_timestamps || [],
         }),
       });
-      window.location.href = `/api/v1/reports/${created.id}/download`;
+      window.location.href = apiUrl(`/reports/${created.id}/download`);
     } catch (err: any) {
       setError(err?.message || 'Failed to export report.');
     }

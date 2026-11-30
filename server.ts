@@ -16,8 +16,25 @@ export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Security headers (allow iframe embedding in AI Studio preview without X-Frame-Options)
-  app.use((_req, res, next) => {
+  // Security & CORS headers (supports same-origin and GitHub Pages frontend)
+  const allowedOrigins = new Set([
+    'https://atrisana.github.io',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
