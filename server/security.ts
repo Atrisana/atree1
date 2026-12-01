@@ -250,10 +250,14 @@ export function createSession(
   ip: string,
   userAgent: string
 ): { rawToken: string; sessionId: string; expiresAt: string } {
-  const rawToken = crypto.randomBytes(32).toString('base64url');
-  const tokenHash = hashSessionToken(rawToken);
   const sessionId = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+  const expMs = Date.now() + SESSION_TTL_HOURS * 3600 * 1000;
+  const expiresAt = new Date(expMs).toISOString();
+  const nonce = crypto.randomBytes(16).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify({ sid: sessionId, exp: expMs, n: nonce }), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getRuntimeSecretKey()).update(payloadB64).digest('base64url');
+  const rawToken = `${payloadB64}.${sig}`;
+  const tokenHash = hashSessionToken(rawToken);
 
   db.prepare(`
     INSERT INTO access_sessions (id, token_hash, credential_id, ip_address, user_agent, expires_at)
@@ -312,28 +316,53 @@ export function validateSession(db: DatabaseSync, rawToken: string): { valid: bo
     .prepare(`
       SELECT id, expires_at, revoked_at
       FROM access_sessions
-      WHERE token_hash = ? AND revoked_at IS NULL
+      WHERE token_hash = ?
       LIMIT 1
     `)
     .get(tokenHash) as { id: string; expires_at: string; revoked_at: string | null } | undefined;
 
-  if (!row) return { valid: false };
-  if (row.expires_at <= now) {
-    db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE id = ?').run(now, row.id);
+  if (row) {
+    if (row.revoked_at) return { valid: false };
+    if (row.expires_at <= now) {
+      db.prepare('UPDATE access_sessions SET revoked_at = ? WHERE id = ?').run(now, row.id);
+      return { valid: false };
+    }
+
+    // Sliding renewal when less than 12 hours remain
+    const remainingMs = new Date(row.expires_at).getTime() - Date.now();
+    let updatedExpiry = row.expires_at;
+    if (remainingMs < 12 * 3600 * 1000) {
+      updatedExpiry = new Date(Date.now() + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+      db.prepare('UPDATE access_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(now, updatedExpiry, row.id);
+    } else {
+      db.prepare('UPDATE access_sessions SET last_seen_at = ? WHERE id = ?').run(now, row.id);
+    }
+
+    return { valid: true, sessionId: row.id, expiresAt: updatedExpiry };
+  }
+
+  // Stateless HMAC fallback for serverless instances where /tmp SQLite is ephemeral
+  const dotIdx = rawToken.indexOf('.');
+  if (dotIdx <= 0) return { valid: false };
+  const payloadB64 = rawToken.slice(0, dotIdx);
+  const sigB64 = rawToken.slice(dotIdx + 1);
+  if (!payloadB64 || !sigB64) return { valid: false };
+
+  try {
+    const expectedSig = crypto.createHmac('sha256', getRuntimeSecretKey()).update(payloadB64).digest('base64url');
+    const actualBuf = Buffer.from(sigB64, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+      return { valid: false };
+    }
+    const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as { sid?: string; exp?: number };
+    if (!payload.sid || typeof payload.exp !== 'number' || payload.exp <= Date.now()) {
+      return { valid: false };
+    }
+    return { valid: true, sessionId: payload.sid, expiresAt: new Date(payload.exp).toISOString() };
+  } catch {
     return { valid: false };
   }
-
-  // Sliding renewal when less than 12 hours remain
-  const remainingMs = new Date(row.expires_at).getTime() - Date.now();
-  let updatedExpiry = row.expires_at;
-  if (remainingMs < 12 * 3600 * 1000) {
-    updatedExpiry = new Date(Date.now() + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
-    db.prepare('UPDATE access_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(now, updatedExpiry, row.id);
-  } else {
-    db.prepare('UPDATE access_sessions SET last_seen_at = ? WHERE id = ?').run(now, row.id);
-  }
-
-  return { valid: true, sessionId: row.id, expiresAt: updatedExpiry };
 }
 
 export function revokeSession(db: DatabaseSync, rawToken: string): void {
