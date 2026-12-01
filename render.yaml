@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: af-intelligence
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --include=dev --legacy-peer-deps && npm run build
+    startCommand: npx tsx server.ts
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AF_MASTER_ACCESS_KEY
+        sync: false
+      - key: UPSTOX_ACCESS_TOKEN
+        sync: false
+      - key: OPENROUTER_API_KEY_1
+        sync: false
+      - key: OPENROUTER_API_KEY_2
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_JWKS_URL
+        sync: false
+      - key: OPENROUTER_MODEL_SIMPLE
+        value: openai/gpt-4o-mini
+      - key: OPENROUTER_MODEL_INTERPRET
+        value: anthropic/claude-3.5-sonnet
+      - key: OPENROUTER_MODEL_COMPLEX
+        value: deepseek/deepseek-r1
+      - key: OPENROUTER_MODEL_SYNTHESIS
+        value: anthropic/claude-3.5-sonnet

@@ -19,6 +19,7 @@ export function createApp() {
   // Security & CORS headers (supports same-origin and GitHub Pages frontend)
   const allowedOrigins = new Set([
     'https://atrisana.github.io',
+    'https://af-intelligence-rho.vercel.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
   ]);
